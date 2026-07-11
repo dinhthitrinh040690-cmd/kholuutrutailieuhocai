@@ -1,0 +1,302 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, MouseEvent } from "react";
+import { 
+  Pin, Globe, Lock, ExternalLink, Copy, Edit2, Trash2, Calendar, FileText, ChevronDown, ChevronUp 
+} from "lucide-react";
+import { Link, UserProfile } from "../types";
+
+interface LinkCardProps {
+  key?: string;
+  link: Link;
+  currentUser: UserProfile | null;
+  onEdit: (link: Link) => void;
+  onDelete: (id: string) => Promise<void>;
+  onTogglePin: (id: string, pinned: boolean) => Promise<void>;
+  onShowAlert: (msg: string, type?: "success" | "warning" | "error") => void;
+}
+
+export default function LinkCard({ 
+  link, 
+  currentUser, 
+  onEdit, 
+  onDelete, 
+  onTogglePin, 
+  onShowAlert 
+}: LinkCardProps): React.JSX.Element {
+  const [showNotes, setShowNotes] = useState(false);
+  const [showConfirmDelete, setShowConfirmDelete] = useState(false);
+  const [isPinning, setIsPinning] = useState(false);
+
+  // Check if current user is the owner of this link
+  const isOwner = currentUser && link.creatorId === currentUser.uid;
+
+  const getDomain = (urlStr: string) => {
+    try {
+      const parsed = new URL(urlStr);
+      return parsed.hostname;
+    } catch {
+      return urlStr;
+    }
+  };
+
+  const handleCopy = async (e: MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(link.url);
+      onShowAlert("Đã sao chép đường dẫn liên kết thành công!", "success");
+    } catch {
+      onShowAlert("Sao chép thất bại!", "error");
+    }
+  };
+
+  const handleTogglePin = async (e: MouseEvent) => {
+    e.stopPropagation();
+    if (!currentUser) {
+      onShowAlert("Vui lòng đăng nhập để thực hiện tác vụ này!", "warning");
+      return;
+    }
+    if (!isOwner) {
+      onShowAlert("Bạn chỉ có quyền ghim liên kết do chính mình tạo ra!", "warning");
+      return;
+    }
+
+    setIsPinning(true);
+    try {
+      await onTogglePin(link.id, !link.pinned);
+      onShowAlert(link.pinned ? "Đã bỏ ghim liên kết!" : "Đã ghim liên kết lên đầu!", "success");
+    } catch {
+      onShowAlert("Lỗi khi thay đổi trạng thái ghim!", "error");
+    } finally {
+      setIsPinning(false);
+    }
+  };
+
+  const handleDeleteClick = (e: MouseEvent) => {
+    e.stopPropagation();
+    setShowConfirmDelete(true);
+  };
+
+  const handleConfirmDelete = async (e: MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await onDelete(link.id);
+      onShowAlert("Đã xóa liên kết thành công!", "success");
+    } catch {
+      onShowAlert("Lỗi khi xóa liên kết!", "error");
+    } finally {
+      setShowConfirmDelete(false);
+    }
+  };
+
+  const formattedDate = (dateStr: string) => {
+    try {
+      const date = new Date(dateStr);
+      return date.toLocaleDateString("vi-VN", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
+    } catch {
+      return dateStr;
+    }
+  };
+
+  // Color mapping based on categories to provide a warm and dynamic feel
+  const getCategoryColor = (cat: string) => {
+    switch (cat) {
+      case "Tài liệu học tập":
+        return "bg-sky-500/10 text-sky-300 border-sky-500/30";
+      case "Google Workspace":
+        return "bg-emerald-500/10 text-emerald-300 border-emerald-500/30";
+      case "Công cụ AI":
+        return "bg-violet-500/10 text-violet-300 border-violet-500/30";
+      case "Trò chơi học tập":
+        return "bg-rose-500/10 text-rose-300 border-rose-500/30";
+      case "Hồ sơ & Biểu mẫu":
+        return "bg-amber-500/10 text-amber-300 border-amber-500/30";
+      default:
+        return "bg-blue-500/10 text-blue-300 border-blue-500/30";
+    }
+  };
+
+  return (
+    <div 
+      className={`bg-blue-950/45 hover:bg-blue-950/60 rounded-2xl border transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
+        link.pinned 
+          ? "border-cyan-500/50 shadow-lg shadow-cyan-500/10 ring-2 ring-cyan-500/20 scale-[1.01]" 
+          : "border-blue-900/40 hover:border-cyan-500/30 shadow-md"
+      }`}
+    >
+      {/* Pinned Accent Header Block */}
+      {link.pinned && (
+        <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-cyan-400 to-blue-500" />
+      )}
+
+      {/* Main Content Area */}
+      <div className="p-5 flex-1">
+        {/* Badges line & Pin action */}
+        <div className="flex justify-between items-start mb-3">
+          <div className="flex flex-wrap gap-2">
+            {/* Category badge */}
+            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${getCategoryColor(link.category)}`}>
+              {link.category || "Chưa phân loại"}
+            </span>
+
+            {/* Privacy Badge */}
+            {link.isPublic ? (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+                <Globe className="w-3 h-3 mr-1" />
+                Công khai
+              </span>
+            ) : (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                <Lock className="w-3 h-3 mr-1" />
+                Riêng tư
+              </span>
+            )}
+          </div>
+
+          {/* Toggle Pin Action Icon */}
+          {isOwner && (
+            <button
+              onClick={handleTogglePin}
+              disabled={isPinning}
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                link.pinned 
+                  ? "text-cyan-400 bg-cyan-950/40 border border-cyan-500/30 hover:bg-cyan-900/40" 
+                  : "text-blue-400 hover:text-white hover:bg-blue-900/40"
+              }`}
+              title={link.pinned ? "Bỏ ghim khỏi đầu trang" : "Ghim lên đầu trang"}
+            >
+              <Pin className={`w-4 h-4 ${link.pinned ? "fill-cyan-400 text-cyan-400" : ""}`} />
+            </button>
+          )}
+        </div>
+
+        {/* Title */}
+        <h4 className="text-base font-extrabold text-white line-clamp-2 leading-snug tracking-tight mb-1 hover:text-cyan-300 transition-colors">
+          {link.title}
+        </h4>
+
+        {/* Domain name */}
+        <span className="text-xs font-bold text-cyan-400 flex items-center mb-3">
+          <ExternalLink className="w-3 h-3 mr-1" />
+          {getDomain(link.url)}
+        </span>
+
+        {/* Description */}
+        <p className="text-sm text-blue-200 line-clamp-3 leading-relaxed mb-4">
+          {link.description || <em className="text-blue-400/50">Không có mô tả ngắn</em>}
+        </p>
+
+        {/* Notes Fold Out Box */}
+        {link.notes && (
+          <div className="border-t border-blue-900/30 pt-2.5 mt-2">
+            <button
+              onClick={() => setShowNotes(!showNotes)}
+              className="inline-flex items-center text-xs font-bold text-cyan-400 hover:text-cyan-300 transition-colors cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 mr-1" />
+              {showNotes ? "Ẩn ghi chú cá nhân" : "Xem ghi chú cá nhân"}
+              {showNotes ? <ChevronUp className="w-3.5 h-3.5 ml-0.5" /> : <ChevronDown className="w-3.5 h-3.5 ml-0.5" />}
+            </button>
+            
+            {showNotes && (
+              <div className="mt-2 p-3 bg-blue-950/80 border border-blue-900/50 rounded-xl text-xs text-blue-100 whitespace-pre-line leading-relaxed">
+                {link.notes}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Footer Controls */}
+      <div className="px-5 py-3.5 bg-blue-950/60 border-t border-blue-900/40 flex items-center justify-between rounded-b-2xl">
+        {/* Date tracker */}
+        <span className="text-[10px] font-bold text-blue-300 flex items-center">
+          <Calendar className="w-3 h-3 mr-1" />
+          {formattedDate(link.updatedAt || link.createdAt)}
+        </span>
+
+        {/* Action Controls */}
+        <div className="flex items-center space-x-2">
+          {/* External Visit */}
+          <a
+            href={link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="p-2 text-blue-300 hover:text-cyan-400 hover:bg-blue-900/40 rounded-lg transition-colors cursor-pointer"
+            title="Mở liên kết trong tab mới"
+          >
+            <ExternalLink className="w-4 h-4" />
+          </a>
+
+          {/* Copy link */}
+          <button
+            onClick={handleCopy}
+            className="p-2 text-blue-300 hover:text-cyan-400 hover:bg-blue-900/40 rounded-lg transition-colors cursor-pointer"
+            title="Sao chép liên kết"
+          >
+            <Copy className="w-4 h-4" />
+          </button>
+
+          {/* Owner-Only editing capabilities */}
+          {isOwner && (
+            <>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdit(link);
+                }}
+                className="p-2 text-blue-300 hover:text-amber-400 hover:bg-amber-950/40 rounded-lg transition-colors cursor-pointer"
+                title="Chỉnh sửa liên kết"
+              >
+                <Edit2 className="w-4 h-4" />
+              </button>
+
+              <button
+                onClick={handleDeleteClick}
+                className="p-2 text-blue-300 hover:text-rose-400 hover:bg-rose-950/40 rounded-lg transition-colors cursor-pointer"
+                title="Xóa liên kết"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Confirm Delete Popup overlay inline */}
+      {showConfirmDelete && (
+        <div className="absolute inset-0 bg-slate-950/95 backdrop-blur-xs flex flex-col justify-center items-center p-4 z-10 text-center">
+          <Trash2 className="w-8 h-8 text-rose-500 mb-2 animate-bounce" />
+          <h5 className="text-sm font-bold text-white">Xác nhận xóa liên kết?</h5>
+          <p className="text-xs text-slate-300 px-3 mt-1 leading-snug">
+            Thao tác này không thể hoàn tác. Bạn có chắc chắn muốn xóa liên kết này?
+          </p>
+          <div className="flex items-center space-x-2 mt-4 w-full justify-center">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowConfirmDelete(false);
+              }}
+              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer"
+            >
+              Hủy
+            </button>
+            <button
+              onClick={handleConfirmDelete}
+              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer"
+            >
+              Xác nhận xóa
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

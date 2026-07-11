@@ -1,0 +1,792 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useEffect, useMemo, FormEvent } from "react";
+import { 
+  Search, Plus, Sparkles, Filter, X, Grid, Info, ListFilter, RefreshCw, Lock, ShieldCheck, Key, Eye, EyeOff
+} from "lucide-react";
+import { Link, UserProfile, SystemStats } from "./types";
+import { 
+  fetchLinks, addLink, updateLink, deleteLink, togglePin, subscribeToAuth, checkIsFirebaseActive, getAdminPin, setAdminPin
+} from "./lib/firebase";
+
+import Navbar from "./components/Navbar";
+import Stats from "./components/Stats";
+import LinkForm from "./components/LinkForm";
+import LinkCard from "./components/LinkCard";
+import ShareSection from "./components/ShareSection";
+
+export default function App() {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [links, setLinks] = useState<Link[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [role, setRole] = useState<"admin" | "viewer">("viewer");
+  
+  // Form modal states
+  const [showForm, setShowForm] = useState(false);
+  const [editLink, setEditLink] = useState<Link | null>(null);
+
+  // Search and Filter states
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("Tất cả");
+  const [selectedPrivacy, setSelectedPrivacy] = useState<"all" | "public" | "private">("all");
+  const [selectedPinStatus, setSelectedPinStatus] = useState<"all" | "pinned" | "unpinned">("all");
+
+  // Alert toast state
+  const [alert, setAlert] = useState<{ message: string; type: "success" | "warning" | "error" } | null>(null);
+
+  const isFirebase = checkIsFirebaseActive();
+
+  // PIN states
+  const [showPinModal, setShowPinModal] = useState(false);
+  const [showChangePinModal, setShowChangePinModal] = useState(false);
+  const [pendingAutoLogin, setPendingAutoLogin] = useState(false);
+  const [pinInput, setPinInput] = useState("");
+  const [pinError, setPinError] = useState("");
+  const [showPinText, setShowPinText] = useState(false);
+
+  // Change PIN states
+  const [oldPin, setOldPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [confirmNewPin, setConfirmNewPin] = useState("");
+  const [changePinError, setChangePinError] = useState("");
+  const [showOldPinText, setShowOldPinText] = useState(false);
+  const [showNewPinText, setShowNewPinText] = useState(false);
+
+  const handleRoleChange = async (newRole: "admin" | "viewer", autoTriggerLogin: boolean = false) => {
+    if (newRole === "admin") {
+      const isVerified = sessionStorage.getItem("linkhub_pin_verified") === "true";
+      if (isVerified) {
+        setRole("admin");
+        handleShowAlert("Xác thực thành công! Bạn đang ở chế độ Quản trị.", "success");
+        if (autoTriggerLogin) {
+          setTimeout(() => {
+            const loginBtn = document.querySelector("header button") as HTMLButtonElement;
+            if (loginBtn) loginBtn.click();
+          }, 100);
+        }
+      } else {
+        setPendingAutoLogin(autoTriggerLogin);
+        setShowPinModal(true);
+      }
+    } else {
+      setRole("viewer");
+      handleShowAlert("Đã chuyển sang chế độ Người xem (Chỉ xem tài liệu)", "success");
+    }
+  };
+
+  const handleVerifyPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPinError("");
+    const storedPin = await getAdminPin();
+    if (pinInput === storedPin) {
+      sessionStorage.setItem("linkhub_pin_verified", "true");
+      setRole("admin");
+      setShowPinModal(false);
+      setPinInput("");
+      handleShowAlert("Xác thực mã PIN thành công! Bạn đang ở chế độ Quản trị.", "success");
+      
+      if (pendingAutoLogin) {
+        setPendingAutoLogin(false);
+        setTimeout(() => {
+          const loginBtn = document.querySelector("header button") as HTMLButtonElement;
+          if (loginBtn) loginBtn.click();
+        }, 100);
+      }
+    } else {
+      setPinError("Mã PIN không chính xác, vui lòng thử lại!");
+      handleShowAlert("Mã PIN không chính xác!", "error");
+    }
+  };
+
+  const handleChangePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setChangePinError("");
+    
+    const storedPin = await getAdminPin();
+    if (oldPin !== storedPin) {
+      setChangePinError("Mã PIN hiện tại không đúng!");
+      return;
+    }
+    
+    if (newPin.length < 4) {
+      setChangePinError("Mã PIN mới phải có ít nhất 4 ký tự!");
+      return;
+    }
+    
+    if (newPin !== confirmNewPin) {
+      setChangePinError("Xác nhận mã PIN mới không khớp!");
+      return;
+    }
+    
+    const success = await setAdminPin(newPin);
+    if (success) {
+      handleShowAlert("Đổi mã PIN Quản trị thành công!", "success");
+      setShowChangePinModal(false);
+      setOldPin("");
+      setNewPin("");
+      setConfirmNewPin("");
+    } else {
+      setChangePinError("Lỗi đồng bộ mã PIN mới lên cơ sở dữ liệu!");
+    }
+  };
+
+  const handleClosePinModal = () => {
+    setShowPinModal(false);
+    setPinInput("");
+    setPinError("");
+    setPendingAutoLogin(false);
+    setRole("viewer");
+  };
+
+  // Show customized floating alerts
+  const handleShowAlert = (message: string, type: "success" | "warning" | "error" = "success") => {
+    setAlert({ message, type });
+  };
+
+  // Dismiss alert
+  useEffect(() => {
+    if (alert) {
+      const timer = setTimeout(() => {
+        setAlert(null);
+      }, 4000);
+      return () => clearTimeout(timer);
+    }
+  }, [alert]);
+
+  // Subscribe to Auth changes
+  useEffect(() => {
+    const unsubscribe = subscribeToAuth((profile) => {
+      setUser(profile);
+    });
+    return () => {
+      if (typeof unsubscribe === "function") {
+        unsubscribe();
+      }
+    };
+  }, []);
+
+  // Fetch Links when user login changes
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const data = await fetchLinks();
+      setLinks(data);
+      // Synchronize PIN code from database if logged in
+      await getAdminPin();
+    } catch (err) {
+      console.error(err);
+      handleShowAlert("Lỗi khi đồng bộ dữ liệu liên kết!", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [user]);
+
+  // All unique categories in database for filters
+  const availableCategories = useMemo(() => {
+    const list = new Set<string>();
+    links.forEach(l => {
+      if (l.category) list.add(l.category);
+    });
+    return ["Tất cả", ...Array.from(list)];
+  }, [links]);
+
+  // Filter links based on view authorization rules
+  // - Unauthenticated: Can ONLY see links where isPublic === true
+  // - Authenticated: Can see links where isPublic === true OR links created by themselves (creatorId === user.uid)
+  const authorizedLinks = useMemo(() => {
+    return links.filter(link => {
+      if (link.isPublic) return true;
+      if (user && link.creatorId === user.uid) return true;
+      return false;
+    });
+  }, [links, user]);
+
+  // Compute Stats accurately based on authorized links
+  const systemStats = useMemo<SystemStats>(() => {
+    // We only calculate stats for what this user has permission to see
+    const total = authorizedLinks.length;
+    const publicCount = authorizedLinks.filter(l => l.isPublic).length;
+    const privateCount = authorizedLinks.filter(l => !l.isPublic).length;
+    const pinnedCount = authorizedLinks.filter(l => l.pinned).length;
+
+    return { total, publicCount, privateCount, pinnedCount };
+  }, [authorizedLinks]);
+
+  // Apply Search, Category, Privacy, and Pin Filters on the authorized links
+  const filteredLinks = useMemo(() => {
+    let result = [...authorizedLinks];
+
+    // 1. Text Search filter (insensitive title, description, category, notes, URL)
+    if (searchTerm.trim()) {
+      const term = searchTerm.toLowerCase();
+      result = result.filter(
+        l =>
+          l.title.toLowerCase().includes(term) ||
+          l.url.toLowerCase().includes(term) ||
+          (l.description && l.description.toLowerCase().includes(term)) ||
+          (l.category && l.category.toLowerCase().includes(term)) ||
+          (l.notes && l.notes.toLowerCase().includes(term))
+      );
+    }
+
+    // 2. Category filter
+    if (selectedCategory !== "Tất cả") {
+      result = result.filter(l => l.category === selectedCategory);
+    }
+
+    // 3. Privacy filter (Only applicable if logged in, otherwise all views are public anyways)
+    if (user && selectedPrivacy !== "all") {
+      const isPubTarget = selectedPrivacy === "public";
+      result = result.filter(l => l.isPublic === isPubTarget);
+    }
+
+    // 4. Pin filter
+    if (selectedPinStatus !== "all") {
+      const pinTarget = selectedPinStatus === "pinned";
+      result = result.filter(l => l.pinned === pinTarget);
+    }
+
+    // 5. Sorted: Pinned items go first, then ordered by createdAt DESC
+    return result.sort((a, b) => {
+      if (a.pinned && !b.pinned) return -1;
+      if (!a.pinned && b.pinned) return 1;
+      
+      // Secondary sort: most recent created/updated
+      const dateA = new Date(a.createdAt).getTime();
+      const dateB = new Date(b.createdAt).getTime();
+      return dateB - dateA;
+    });
+  }, [authorizedLinks, searchTerm, selectedCategory, selectedPrivacy, selectedPinStatus, user]);
+
+  // Add or Update link handler
+  const handleSaveLink = async (linkData: Omit<Link, "id" | "createdAt" | "updatedAt">) => {
+    if (editLink) {
+      // Edit mode
+      try {
+        await updateLink(editLink.id, linkData);
+        handleShowAlert("Cập nhật liên kết thành công!", "success");
+        await loadData();
+      } catch (err) {
+        console.error(err);
+        handleShowAlert("Cập nhật thất bại!", "error");
+      }
+    } else {
+      // Create mode
+      try {
+        await addLink(linkData);
+        handleShowAlert("Đã lưu liên kết mới thành công!", "success");
+        await loadData();
+      } catch (err) {
+        console.error(err);
+        handleShowAlert("Không thể thêm liên kết mới!", "error");
+      }
+    }
+    setEditLink(null);
+  };
+
+  const handleDeleteLink = async (id: string) => {
+    try {
+      await deleteLink(id);
+      await loadData();
+    } catch (err) {
+      console.error(err);
+      handleShowAlert("Lỗi khi xóa dữ liệu!", "error");
+    }
+  };
+
+  const handleTogglePinLink = async (id: string, pinned: boolean) => {
+    try {
+      await togglePin(id, pinned);
+      await loadData();
+    } catch (err) {
+      console.error(err);
+      handleShowAlert("Lỗi khi ghim liên kết!", "error");
+    }
+  };
+
+  const handleOpenEdit = (link: Link) => {
+    setEditLink(link);
+    setShowForm(true);
+  };
+
+  const handleOpenCreate = () => {
+    setEditLink(null);
+    setShowForm(true);
+  };
+
+  const handleResetFilters = () => {
+    setSearchTerm("");
+    setSelectedCategory("Tất cả");
+    setSelectedPrivacy("all");
+    setSelectedPinStatus("all");
+    handleShowAlert("Đã hoàn tác toàn bộ bộ lọc!", "success");
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-blue-950 via-slate-900 to-indigo-950 flex flex-col text-white selection:bg-cyan-500 selection:text-white">
+      {/* Dynamic alert toaster */}
+      {alert && (
+        <div className="fixed top-24 right-4 sm:right-6 z-50 animate-bounce max-w-sm">
+          <div className={`p-4 rounded-xl border shadow-xl flex items-start space-x-3 ${
+            alert.type === "success" 
+              ? "bg-slate-900/90 border-emerald-500/30 text-emerald-300"
+              : alert.type === "warning"
+              ? "bg-slate-900/90 border-amber-500/30 text-amber-300"
+              : "bg-slate-900/90 border-rose-500/30 text-rose-300"
+          }`}>
+            <div className="flex-1 text-sm font-semibold leading-relaxed">
+              {alert.message}
+            </div>
+            <button 
+              onClick={() => setAlert(null)} 
+              className="text-slate-400 hover:text-slate-200 focus:outline-none cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Navbar component */}
+      <Navbar user={user} onUserChange={setUser} onShowAlert={handleShowAlert} role={role} onRoleChange={handleRoleChange} />
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+        
+        {/* Welcome Hero Banner */}
+        {!user && (
+          <div className="bg-gradient-to-r from-cyan-600 via-blue-600 to-indigo-800 text-white rounded-2xl p-6 sm:p-8 shadow-xl shadow-cyan-950/20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6 relative overflow-hidden border border-cyan-500/20">
+            <div className="absolute -right-12 -top-12 w-32 h-32 rounded-full bg-white/10 blur-xl animate-pulse" />
+            <div className="space-y-2 relative z-10 max-w-2xl">
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-white/20 text-cyan-200">
+                <Sparkles className="w-3.5 h-3.5 mr-1" />
+                Chào mừng bạn ghé thăm hệ thống tài nguyên!
+              </span>
+              <h2 className="text-xl sm:text-2xl font-black tracking-tight text-white">Kho lưu trữ tài liệu học AI thầy Thanh</h2>
+              <p className="text-sm text-blue-100 leading-relaxed">
+                Nơi lưu trữ, cập nhật và quản lý tập trung các liên kết học tập quan trọng, tài liệu hướng dẫn về Trí tuệ Nhân tạo, bài tập lập trình của lớp học thầy Thanh. Tác giả Đinh Thị Trinh đã thiết kế ứng dụng này với giao diện trực quan, hỗ trợ phân quyền người xem và quản lý thuận tiện.
+              </p>
+            </div>
+            <div className="flex-shrink-0 relative z-10">
+              <button
+                onClick={() => {
+                  handleRoleChange("admin", true);
+                }}
+                className="px-5 py-3 bg-white hover:bg-cyan-50 text-blue-900 font-extrabold rounded-xl text-sm transition-all shadow-lg hover:scale-105 duration-250 cursor-pointer"
+              >
+                Đăng nhập quản trị ngay
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Dashboard Quick Stats */}
+        <div className="space-y-3">
+          <div className="flex justify-between items-center">
+            <h3 className="text-sm font-bold text-cyan-400 uppercase tracking-wider">Thống kê nhanh tài nguyên</h3>
+            <button 
+              onClick={loadData}
+              className="p-1.5 text-blue-300 hover:text-cyan-400 hover:bg-blue-950/50 rounded-lg transition-colors cursor-pointer"
+              title="Đồng bộ dữ liệu"
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin text-cyan-400" : ""}`} />
+            </button>
+          </div>
+          <Stats stats={systemStats} />
+        </div>
+
+        {/* Search, Filter & Action Bar */}
+        <div className="bg-blue-950/40 backdrop-blur-md p-5 rounded-2xl border border-blue-850/60 shadow-xl space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            {/* Search Input */}
+            <div className="relative flex-1">
+              <Search className="w-5 h-5 absolute left-3.5 top-3 text-cyan-400" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Tìm kiếm liên kết theo tiêu đề, nhóm, mô tả hoặc ghi chú..."
+                className="w-full pl-11 pr-4 py-2.5 bg-blue-950/50 border border-blue-800/50 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500 text-white placeholder-blue-300/40"
+              />
+              {searchTerm && (
+                <button
+                  onClick={() => setSearchTerm("")}
+                  className="absolute right-3.5 top-3 text-blue-300 hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Quick Actions / Add Button */}
+            {role === "admin" && user ? (
+              <div className="flex flex-wrap gap-3">
+                <button
+                  onClick={handleOpenCreate}
+                  className="inline-flex items-center justify-center px-5 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-white rounded-xl font-bold text-sm transition-all shadow-md shadow-cyan-500/20 hover:scale-105 duration-200 cursor-pointer animate-pulse"
+                >
+                  <Plus className="w-5 h-5 mr-1" />
+                  Thêm liên kết mới
+                </button>
+                <button
+                  onClick={() => setShowChangePinModal(true)}
+                  className="inline-flex items-center justify-center px-4 py-2.5 bg-blue-900/60 hover:bg-blue-800 text-cyan-300 border border-blue-700/50 rounded-xl font-bold text-sm transition-all hover:scale-105 duration-200 cursor-pointer"
+                >
+                  <Lock className="w-4 h-4 mr-1.5 text-cyan-400" />
+                  Đổi mã PIN
+                </button>
+              </div>
+            ) : role === "admin" ? (
+              <div className="text-xs text-amber-300 font-bold bg-amber-950/40 border border-amber-500/30 rounded-xl px-4 py-2.5 flex items-center">
+                <Info className="w-4 h-4 mr-1.5 flex-shrink-0 text-amber-400" />
+                Quyền Quản trị: Vui lòng Đăng nhập Gmail phía trên để thêm, sửa, xóa hoặc ghim liên kết.
+              </div>
+            ) : (
+              <div className="text-xs text-cyan-300 font-bold bg-blue-950/60 border border-cyan-500/20 rounded-xl px-4 py-2.5 flex items-center">
+                <Info className="w-4 h-4 mr-1.5 flex-shrink-0 text-cyan-400" />
+                Bạn đang ở chế độ Người xem (Chỉ được xem tài liệu, không có quyền chỉnh sửa tài nguyên).
+              </div>
+            )}
+          </div>
+
+          {/* Filtering selectors line */}
+          <div className="pt-3 border-t border-blue-800/40 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Category Dropdown Filter */}
+              <div className="flex items-center space-x-1.5">
+                <Filter className="w-3.5 h-3.5 text-cyan-400" />
+                <span className="text-xs text-blue-200 font-semibold">Chủ đề:</span>
+                <select
+                  value={selectedCategory}
+                  onChange={(e) => setSelectedCategory(e.target.value)}
+                  className="text-xs font-bold px-2 py-1 bg-blue-950/80 border border-blue-800/60 rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-cyan-400 cursor-pointer"
+                >
+                  {availableCategories.map((cat) => (
+                    <option key={cat} value={cat} className="bg-slate-900 text-white">
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Privacy Filter (Only if logged in and in admin mode) */}
+              {role === "admin" && user && (
+                <div className="flex items-center space-x-1.5">
+                  <span className="text-xs text-blue-200 font-semibold">Hiển thị:</span>
+                  <select
+                    value={selectedPrivacy}
+                    onChange={(e) => setSelectedPrivacy(e.target.value as any)}
+                    className="text-xs font-bold px-2 py-1 bg-blue-950/80 border border-blue-800/60 rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-cyan-400 cursor-pointer"
+                  >
+                    <option value="all" className="bg-slate-900 text-white">Tất cả chế độ</option>
+                    <option value="public" className="bg-slate-900 text-white">Chỉ công khai</option>
+                    <option value="private" className="bg-slate-900 text-white">Chỉ riêng tư</option>
+                  </select>
+                </div>
+              )}
+
+              {/* Pin Filter */}
+              <div className="flex items-center space-x-1.5">
+                <span className="text-xs text-blue-200 font-semibold">Trạng thái ghim:</span>
+                <select
+                  value={selectedPinStatus}
+                  onChange={(e) => setSelectedPinStatus(e.target.value as any)}
+                  className="text-xs font-bold px-2 py-1 bg-blue-950/80 border border-blue-800/60 rounded-lg text-white focus:outline-none focus:ring-1 focus:ring-cyan-400 cursor-pointer"
+                >
+                  <option value="all" className="bg-slate-900 text-white">Tất cả liên kết</option>
+                  <option value="pinned" className="bg-slate-900 text-white">Chỉ đã ghim</option>
+                  <option value="unpinned" className="bg-slate-900 text-white">Chỉ chưa ghim</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Clear filters trigger */}
+            {(searchTerm || selectedCategory !== "Tất cả" || selectedPrivacy !== "all" || selectedPinStatus !== "all") && (
+              <button
+                onClick={handleResetFilters}
+                className="text-xs font-bold text-rose-300 hover:text-rose-100 flex items-center bg-rose-950/40 border border-rose-500/30 hover:bg-rose-900/40 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5 mr-1" />
+                Xóa tất cả bộ lọc
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Dynamic Link Cards Grid */}
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold text-cyan-400 uppercase tracking-wider flex items-center">
+              <Grid className="w-4 h-4 mr-1.5 text-cyan-400" />
+              Danh sách liên kết tài nguyên ({filteredLinks.length})
+            </h3>
+          </div>
+
+          {loading ? (
+            <div className="py-16 text-center">
+              <div className="w-12 h-12 border-4 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
+              <p className="text-blue-200 font-semibold text-sm">Đang nạp dữ liệu liên kết, vui lòng chờ giây lát...</p>
+            </div>
+          ) : filteredLinks.length === 0 ? (
+            /* Custom Empty State visual as requested */
+            <div className="bg-blue-950/20 border border-dashed border-blue-800/40 rounded-2xl py-12 px-6 text-center max-w-xl mx-auto shadow-lg">
+              <div className="w-16 h-16 rounded-full bg-blue-950/60 text-cyan-400 flex items-center justify-center mx-auto mb-4 border border-blue-800/40">
+                <ListFilter className="w-8 h-8" />
+              </div>
+              <h4 className="text-base font-bold text-white">Không tìm thấy liên kết nào phù hợp</h4>
+              <p className="text-xs text-blue-300 max-w-sm mx-auto mt-1.5 leading-relaxed">
+                {searchTerm || selectedCategory !== "Tất cả" || selectedPrivacy !== "all" || selectedPinStatus !== "all"
+                  ? "Hãy thử thay đổi từ khóa tìm kiếm hoặc điều chỉnh lại các bộ lọc chủ đề, chế độ hiển thị bên trên."
+                  : "Chưa có liên kết nào được tạo ra. Chọn chế độ Quản trị và đăng nhập để bắt đầu lưu trữ tài nguyên!"}
+              </p>
+              {(searchTerm || selectedCategory !== "Tất cả" || selectedPrivacy !== "all" || selectedPinStatus !== "all") && (
+                <button
+                  onClick={handleResetFilters}
+                  className="mt-4 inline-flex items-center px-4 py-2 bg-blue-900/50 hover:bg-blue-800 text-white font-bold text-xs rounded-xl border border-blue-700/50 transition-all cursor-pointer"
+                >
+                  Đặt lại toàn bộ bộ lọc
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {filteredLinks.map((link) => (
+                <LinkCard
+                  key={link.id}
+                  link={link}
+                  currentUser={role === "admin" ? user : null}
+                  onEdit={handleOpenEdit}
+                  onDelete={handleDeleteLink}
+                  onTogglePin={handleTogglePinLink}
+                  onShowAlert={handleShowAlert}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Global Share Section */}
+        <ShareSection onShowAlert={handleShowAlert} />
+      </main>
+
+      {/* Form Modal (Add/Edit) */}
+      {showForm && (
+        <LinkForm
+          user={user}
+          editLink={editLink}
+          onSave={handleSaveLink}
+          onClose={() => setShowForm(false)}
+          onShowAlert={handleShowAlert}
+        />
+      )}
+
+      {/* PIN Prompt Modal */}
+      {showPinModal && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-blue-900/60 text-white relative">
+            <div className="flex flex-col items-center text-center space-y-4">
+              <div className="w-14 h-14 rounded-full bg-blue-950 flex items-center justify-center border border-cyan-500/30 text-cyan-400">
+                <Lock className="w-7 h-7" />
+              </div>
+              <div>
+                <h3 className="text-xl font-bold text-white flex items-center justify-center gap-2">
+                  Xác thực mã PIN
+                </h3>
+                <p className="text-sm text-blue-200 mt-1">
+                  Vui lòng nhập mã PIN để kích hoạt quyền Quản trị hệ thống
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleVerifyPin} className="mt-6 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-blue-300 uppercase tracking-wider mb-2">
+                  Nhập mã PIN bảo mật
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPinText ? "text" : "password"}
+                    value={pinInput}
+                    onChange={(e) => {
+                      setPinInput(e.target.value);
+                      setPinError("");
+                    }}
+                    autoFocus
+                    placeholder="Nhập mã PIN (Ví dụ: 1234)"
+                    className="w-full pl-4 pr-12 py-3 bg-blue-950/60 border border-blue-800/60 rounded-xl text-center text-lg font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-cyan-500 text-white placeholder-blue-300/20"
+                    maxLength={10}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPinText(!showPinText)}
+                    className="absolute right-3 top-3 p-1 text-blue-400 hover:text-white cursor-pointer"
+                  >
+                    {showPinText ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                  </button>
+                </div>
+                {pinError && (
+                  <p className="mt-2 text-xs text-rose-400 flex items-center justify-center">
+                    <ShieldCheck className="w-4 h-4 mr-1 text-rose-400" />
+                    {pinError}
+                  </p>
+                )}
+              </div>
+
+              {/* Tips */}
+              <div className="bg-blue-950/40 border border-blue-900/40 rounded-xl p-3 text-xs text-blue-200 leading-relaxed">
+                <p className="font-semibold text-cyan-400 mb-1 flex items-center">
+                  <Key className="w-3.5 h-3.5 mr-1" />
+                  Hướng dẫn truy cập thử nghiệm:
+                </p>
+                <ul className="list-disc list-inside space-y-1 text-blue-300">
+                  <li>Mã PIN mặc định ban đầu là: <span className="font-bold text-white bg-cyan-500/20 px-1.5 py-0.5 rounded border border-cyan-400/30">1234</span></li>
+                  <li>Bạn hãy sử dụng mã PIN này để vào quyền Quản trị.</li>
+                  <li>Sau khi đã ở quyền Quản trị và đăng nhập Gmail thành công, hãy bấm nút <span className="font-bold text-cyan-300">"Đổi mã PIN"</span> để đổi sang mã PIN bảo mật riêng của bạn!</li>
+                </ul>
+              </div>
+
+              {/* Action buttons */}
+              <div className="flex space-x-3 pt-2">
+                <button
+                  type="button"
+                  onClick={handleClosePinModal}
+                  className="flex-1 py-2.5 bg-blue-950/40 hover:bg-blue-900/50 text-blue-200 border border-blue-800/40 rounded-xl font-bold text-sm transition-all cursor-pointer text-center"
+                >
+                  Quay lại
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-white rounded-xl font-bold text-sm transition-all shadow-md shadow-cyan-500/15 cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                  Xác thực PIN
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Change PIN Modal */}
+      {showChangePinModal && (
+        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-slate-900 rounded-2xl max-w-md w-full p-6 shadow-2xl border border-blue-900/60 text-white">
+            <div className="flex items-center space-x-3 mb-4">
+              <div className="w-10 h-10 rounded-xl bg-blue-950 text-cyan-400 border border-blue-800/40 flex items-center justify-center">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-white">Đổi mã PIN Quản trị</h3>
+                <p className="text-xs text-blue-300">Thay đổi mã PIN bảo mật truy cập hệ thống</p>
+              </div>
+            </div>
+
+            <form onSubmit={handleChangePin} className="space-y-4 mt-4">
+              {changePinError && (
+                <div className="p-3 bg-rose-950/30 border border-rose-900/40 rounded-xl text-xs text-rose-400 font-semibold leading-relaxed">
+                  {changePinError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold text-blue-300 uppercase tracking-wider mb-1.5">
+                  Mã PIN hiện tại <span className="text-rose-400">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type={showOldPinText ? "text" : "password"}
+                    value={oldPin}
+                    onChange={(e) => setOldPin(e.target.value)}
+                    required
+                    placeholder="Mã PIN cũ (Mặc định: 1234)"
+                    className="w-full px-4 py-2.5 bg-blue-950/60 border border-blue-800/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500 text-white placeholder-blue-300/20"
+                    maxLength={10}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOldPinText(!showOldPinText)}
+                    className="absolute right-3 top-2.5 p-1 text-blue-400 hover:text-white cursor-pointer"
+                  >
+                    {showOldPinText ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-blue-300 uppercase tracking-wider mb-1.5">
+                  Mã PIN mới <span className="text-rose-400">*</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type={showNewPinText ? "text" : "password"}
+                    value={newPin}
+                    onChange={(e) => setNewPin(e.target.value)}
+                    required
+                    placeholder="Nhập ít nhất 4 chữ số/ký tự"
+                    className="w-full px-4 py-2.5 bg-blue-950/60 border border-blue-800/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500 text-white placeholder-blue-300/20"
+                    maxLength={10}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPinText(!showNewPinText)}
+                    className="absolute right-3 top-2.5 p-1 text-blue-400 hover:text-white cursor-pointer"
+                  >
+                    {showNewPinText ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-blue-300 uppercase tracking-wider mb-1.5">
+                  Xác nhận mã PIN mới <span className="text-rose-400">*</span>
+                </label>
+                <input
+                  type={showNewPinText ? "text" : "password"}
+                  value={confirmNewPin}
+                  onChange={(e) => setConfirmNewPin(e.target.value)}
+                  required
+                  placeholder="Nhập lại mã PIN mới để xác nhận"
+                  className="w-full px-4 py-2.5 bg-blue-950/60 border border-blue-800/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500 text-white placeholder-blue-300/20"
+                  maxLength={10}
+                />
+              </div>
+
+              <div className="pt-2 flex justify-end space-x-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowChangePinModal(false);
+                    setOldPin("");
+                    setNewPin("");
+                    setConfirmNewPin("");
+                    setChangePinError("");
+                  }}
+                  className="px-4 py-2.5 bg-blue-950/40 hover:bg-blue-900/50 text-blue-200 border border-blue-800/40 rounded-xl font-bold text-xs transition-all cursor-pointer"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-white rounded-xl font-bold text-xs transition-all shadow-md shadow-cyan-500/15 cursor-pointer flex items-center justify-center gap-1"
+                >
+                  Cập nhật PIN
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modern Compact Footer */}
+      <footer className="bg-slate-950/60 border-t border-blue-950 mt-12 py-6 text-center text-xs text-blue-300 font-medium">
+        <p>© 2026 Kho lưu trữ tài liệu học AI thầy Thanh. Thiết kế và phát triển bởi Đinh Thị Trinh.</p>
+      </footer>
+    </div>
+  );
+}

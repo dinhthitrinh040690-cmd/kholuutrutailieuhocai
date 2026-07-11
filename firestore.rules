@@ -1,0 +1,14 @@
+# GEMINI_API_KEY: Required for Gemini AI API calls.
+GEMINI_API_KEY=""
+
+# APP_URL: The URL where this applet is hosted.
+APP_URL=""
+
+# Firebase Client Configuration for Frontend
+VITE_FIREBASE_API_KEY="AIzaSyCNBRulndjhPjTazlxGF5XjBH6XPgGU7cQ"
+VITE_FIREBASE_AUTH_DOMAIN="kholuutrutailieuhocaithaythanh.firebaseapp.com"
+VITE_FIREBASE_PROJECT_ID="kholuutrutailieuhocaithaythanh"
+VITE_FIREBASE_STORAGE_BUCKET="kholuutrutailieuhocaithaythanh.firebasestorage.app"
+VITE_FIREBASE_MESSAGING_SENDER_ID="754292056611"
+VITE_FIREBASE_APP_ID="1:754292056611:web:b9f075924149d0019b8796"
+VITE_FIREBASE_MEASUREMENT_ID="G-8LVFWPNEN4"

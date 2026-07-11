@@ -1,0 +1,329 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useState, useEffect, FormEvent } from "react";
+import { X, Plus, Save, AlertCircle } from "lucide-react";
+import { Link, UserProfile } from "../types";
+
+interface LinkFormProps {
+  user: UserProfile | null;
+  editLink: Link | null;
+  onSave: (linkData: Omit<Link, "id" | "createdAt" | "updatedAt">) => Promise<void>;
+  onClose: () => void;
+  onShowAlert: (msg: string, type: "success" | "warning" | "error") => void;
+}
+
+const CATEGORIES = [
+  "Tài liệu học tập",
+  "Google Workspace",
+  "Công cụ AI",
+  "Trò chơi học tập",
+  "Hồ sơ & Biểu mẫu",
+  "Khác"
+];
+
+export default function LinkForm({ user, editLink, onSave, onClose, onShowAlert }: LinkFormProps) {
+  const [title, setTitle] = useState("");
+  const [url, setUrl] = useState("");
+  const [description, setDescription] = useState("");
+  const [category, setCategory] = useState("Tài liệu học tập");
+  const [notes, setNotes] = useState("");
+  const [isPublic, setIsPublic] = useState(true);
+  const [pinned, setPinned] = useState(false);
+  
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Load existing values when in Edit Mode
+  useEffect(() => {
+    if (editLink) {
+      setTitle(editLink.title);
+      setUrl(editLink.url);
+      setDescription(editLink.description);
+      setCategory(editLink.category || "Tài liệu học tập");
+      setNotes(editLink.notes || "");
+      setIsPublic(editLink.isPublic);
+      setPinned(editLink.pinned);
+    } else {
+      // Clear form for New Link
+      setTitle("");
+      setUrl("");
+      setDescription("");
+      setCategory("Tài liệu học tập");
+      setNotes("");
+      setIsPublic(true);
+      setPinned(false);
+    }
+    setErrors({});
+  }, [editLink]);
+
+  // Auto-complete or suggest https:// prefix
+  const handleUrlBlur = () => {
+    let currentUrl = url.trim();
+    if (currentUrl && !/^https?:\/\//i.test(currentUrl)) {
+      const fixedUrl = `https://${currentUrl}`;
+      setUrl(fixedUrl);
+      onShowAlert("Đã tự động thêm tiền tố 'https://' cho liên kết!", "success");
+    }
+  };
+
+  const validate = (): boolean => {
+    const newErrors: Record<string, string> = {};
+    if (!title.trim()) {
+      newErrors.title = "Tiêu đề liên kết không được để trống!";
+    } else if (title.length > 100) {
+      newErrors.title = "Tiêu đề không được vượt quá 100 ký tự!";
+    }
+
+    if (!url.trim()) {
+      newErrors.url = "Đường dẫn URL không được để trống!";
+    } else {
+      try {
+        // Basic URL validation
+        new URL(url);
+      } catch {
+        newErrors.url = "Đường dẫn URL không đúng định dạng (Ví dụ: https://google.com)!";
+      }
+    }
+
+    if (description.length > 500) {
+      newErrors.description = "Mô tả không được vượt quá 500 ký tự!";
+    }
+    if (notes.length > 2000) {
+      newErrors.notes = "Ghi chú không được vượt quá 2000 ký tự!";
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!user) {
+      onShowAlert("Vui lòng đăng nhập Gmail trước khi thực hiện!", "error");
+      return;
+    }
+
+    if (!validate()) {
+      onShowAlert("Vui lòng kiểm tra và sửa các lỗi nhập liệu!", "warning");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await onSave({
+        title: title.trim(),
+        url: url.trim(),
+        description: description.trim(),
+        category,
+        notes: notes.trim(),
+        isPublic,
+        pinned,
+        creatorEmail: user.email || "",
+        creatorId: user.uid
+      });
+      onClose();
+    } catch (err) {
+      console.error(err);
+      onShowAlert("Xảy ra lỗi khi lưu liên kết. Hãy kiểm tra phân quyền hoặc mạng!", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div className="bg-slate-900 rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-blue-900/60 flex flex-col text-white">
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-blue-900/40 flex justify-between items-center bg-blue-950/85 sticky top-0 z-10">
+          <div className="flex items-center space-x-2">
+            <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-white ${editLink ? "bg-amber-500" : "bg-cyan-500"}`}>
+              {editLink ? <Save className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+            </div>
+            <h3 className="text-lg font-bold text-white">
+              {editLink ? "Chỉnh sửa liên kết" : "Thêm liên kết mới"}
+            </h3>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 hover:bg-blue-900/40 rounded-lg text-blue-300 hover:text-white transition-all cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Form Body */}
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 flex-1">
+          {/* Title */}
+          <div>
+            <label className="block text-xs font-bold text-blue-300 uppercase tracking-wider mb-1.5">
+              Tiêu đề liên kết <span className="text-rose-400">*</span>
+            </label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className={`w-full px-4 py-2 bg-blue-950/60 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500 text-white placeholder-blue-300/30 ${
+                errors.title ? "border-rose-500 focus:ring-rose-500 bg-rose-950/30" : "border-blue-800/60"
+              }`}
+              placeholder="Ví dụ: Tài liệu hướng dẫn sử dụng Canva Giáo dục"
+              maxLength={100}
+              required
+            />
+            {errors.title && (
+              <p className="mt-1 text-xs text-rose-400 flex items-center">
+                <AlertCircle className="w-3.5 h-3.5 mr-1" />
+                {errors.title}
+              </p>
+            )}
+          </div>
+
+          {/* URL */}
+          <div>
+            <label className="block text-xs font-bold text-blue-300 uppercase tracking-wider mb-1.5">
+              Địa chỉ URL (Đường dẫn) <span className="text-rose-400">*</span>
+            </label>
+            <input
+              type="text"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              onBlur={handleUrlBlur}
+              className={`w-full px-4 py-2 bg-blue-950/60 border rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500 text-white placeholder-blue-300/30 ${
+                errors.url ? "border-rose-500 focus:ring-rose-500 bg-rose-950/30" : "border-blue-800/60"
+              }`}
+              placeholder="Ví dụ: drive.google.com/folders/..."
+              maxLength={1000}
+              required
+            />
+            <p className="text-[10px] text-blue-400 mt-1">
+              Mẹo: Hệ thống sẽ tự động thêm 'https://' nếu bạn quên nhập.
+            </p>
+            {errors.url && (
+              <p className="mt-1 text-xs text-rose-400 flex items-center">
+                <AlertCircle className="w-3.5 h-3.5 mr-1" />
+                {errors.url}
+              </p>
+            )}
+          </div>
+
+          {/* Category */}
+          <div>
+            <label className="block text-xs font-bold text-blue-300 uppercase tracking-wider mb-1.5">
+              Nhóm / Chủ đề
+            </label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="w-full px-4 py-2 bg-blue-950/60 border border-blue-800/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500 text-white cursor-pointer"
+            >
+              {CATEGORIES.map((cat) => (
+                <option key={cat} value={cat} className="bg-slate-900 text-white">
+                  {cat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Short Description */}
+          <div>
+            <label className="block text-xs font-bold text-blue-300 uppercase tracking-wider mb-1.5">
+              Mô tả ngắn gọn
+            </label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="w-full px-4 py-2 bg-blue-950/60 border border-blue-800/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500 text-white placeholder-blue-300/30 h-20 resize-none"
+              placeholder="Mô tả tóm tắt tính năng, công dụng hoặc nội dung liên kết để tìm kiếm dễ dàng..."
+              maxLength={500}
+            />
+            <p className="text-right text-[10px] text-blue-400 mt-0.5">
+              {description.length}/500 ký tự
+            </p>
+          </div>
+
+          {/* Notes */}
+          <div>
+            <label className="block text-xs font-bold text-blue-300 uppercase tracking-wider mb-1.5">
+              Ghi chú cá nhân (Chỉ hiển thị khi nhấp xem chi tiết)
+            </label>
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              className="w-full px-4 py-2 bg-blue-950/60 border border-blue-800/60 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500 text-white placeholder-blue-300/30 h-24 resize-none"
+              placeholder="Ghi chú thêm về mật khẩu, hướng dẫn sử dụng, đối tượng học sinh phù hợp..."
+              maxLength={2000}
+            />
+            <p className="text-right text-[10px] text-blue-400 mt-0.5">
+              {notes.length}/2000 ký tự
+            </p>
+          </div>
+
+          {/* Settings Grid: Visibility & Pinning */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+            {/* Visibility Mode */}
+            <div className="p-3 bg-blue-950/40 rounded-xl border border-blue-900/40 flex flex-col justify-center">
+              <span className="block text-xs font-bold text-blue-300 mb-1">Chế độ hiển thị</span>
+              <div className="flex items-center space-x-4 mt-1">
+                <label className="inline-flex items-center text-sm text-blue-100 font-medium cursor-pointer">
+                  <input
+                    type="radio"
+                    name="isPublic"
+                    checked={isPublic}
+                    onChange={() => setIsPublic(true)}
+                    className="mr-2 text-cyan-400 focus:ring-cyan-400 cursor-pointer"
+                  />
+                  Công khai (Xem chung)
+                </label>
+                <label className="inline-flex items-center text-sm text-blue-100 font-medium cursor-pointer">
+                  <input
+                    type="radio"
+                    name="isPublic"
+                    checked={!isPublic}
+                    onChange={() => setIsPublic(false)}
+                    className="mr-2 text-cyan-400 focus:ring-cyan-400 cursor-pointer"
+                  />
+                  Riêng tư (Chỉ mình tôi)
+                </label>
+              </div>
+            </div>
+
+            {/* Pin to Top */}
+            <div className="p-3 bg-blue-950/40 rounded-xl border border-blue-900/40 flex items-center">
+              <label className="inline-flex items-center text-sm text-blue-100 font-bold cursor-pointer w-full">
+                <input
+                  type="checkbox"
+                  checked={pinned}
+                  onChange={(e) => setPinned(e.target.checked)}
+                  className="rounded text-cyan-500 focus:ring-cyan-500 w-4 h-4 mr-3 bg-blue-950 border-blue-800/60 cursor-pointer"
+                />
+                Ghim liên kết này lên đầu danh sách
+              </label>
+            </div>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="pt-4 flex justify-end space-x-3 border-t border-blue-900/40">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSubmitting}
+              className="px-4 py-2 bg-blue-950/40 hover:bg-blue-900/50 text-blue-200 border border-blue-800/40 rounded-xl font-bold text-sm transition-all cursor-pointer"
+            >
+              Hủy bỏ
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className="inline-flex items-center px-5 py-2.5 bg-cyan-500 hover:bg-cyan-400 text-white rounded-xl font-bold text-sm transition-all shadow-md shadow-cyan-500/15 disabled:opacity-50 cursor-pointer"
+            >
+              <Save className="w-4 h-4 mr-1.5" />
+              {isSubmitting ? "Đang lưu..." : "Lưu liên kết"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
